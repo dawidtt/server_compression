@@ -12,30 +12,38 @@
 #define BUF_SIZE 4096
 
 void handle_compression(int client_fd) {
+
+    // Tworzenie unikalnego katalogu tymczasowego (PID procesu)
     char dir_name[64];
     sprintf(dir_name, "tmp_%d", getpid());
     mkdir(dir_name, 0777);
 
+
+    // Odbiór liczby plików (4 bajty, kolejność sieciowa)
     uint32_t num_files_net, num_files;
     if (read(client_fd, &num_files_net, 4) <= 0) return;
     num_files = ntohl(num_files_net);
 
+
+    // Pętla odbierająca kolejne pliki
     for (uint32_t i = 0; i < num_files; i++) {
         uint32_t name_len, file_size;
         
-        // 1. Nazwa pliku
+        //  Nazwa pliku
         read(client_fd, &name_len, 4);
         name_len = ntohl(name_len);
         char filename[256] = {0};
         read(client_fd, filename, name_len);
         
-        // 2. Rozmiar danych
+        // Rozmiar danych
         read(client_fd, &file_size, 4);
         file_size = ntohl(file_size);
         
+        // Utworzenie pełnej ścieżki do pliku
         char filepath[512];
         sprintf(filepath, "%s/%s", dir_name, filename);
         
+         // Odbiór zawartości pliku blokami
         FILE *fp = fopen(filepath, "wb");
         char buffer[BUF_SIZE];
         uint32_t received = 0;
@@ -49,20 +57,23 @@ void handle_compression(int client_fd) {
         fclose(fp);
     }
 
-    // Kompresja i wysyłka
+    // Kompresja plików 
     char arch_name[128], cmd[512];
     sprintf(arch_name, "res_%d.tar.gz", getpid());
     sprintf(cmd, "tar -czf %s -C %s .", arch_name, dir_name);
     system(cmd);
 
+    // Ustalenie rozmiaru archiwum
     FILE *afp = fopen(arch_name, "rb");
     fseek(afp, 0, SEEK_END);
     uint32_t arch_size = ftell(afp);
     fseek(afp, 0, SEEK_SET);
 
+     // Wysłanie rozmiaru archiwum do klienta
     uint32_t arch_size_net = htonl(arch_size);
     write(client_fd, &arch_size_net, 4);
 
+    // Wysyłanie zawartości archiwum blokami
     char buffer[BUF_SIZE];
     int n;
     while ((n = fread(buffer, 1, BUF_SIZE, afp)) > 0) {
@@ -79,10 +90,11 @@ int main() {
     struct sockaddr_in server_addr, client_addr;
     socklen_t size_len;
 
-    signal(SIGCHLD, SIG_IGN); // Ważne: zapobiega zombie
+    signal(SIGCHLD, SIG_IGN); //  zapobiega zombie
 
     server_fd = socket(PF_INET, SOCK_STREAM, IPPROTO_TCP);
     
+    // Ustawienie opcji SO_REUSEADDR (szybki restart serwera)
     int opt = 1;
     setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
 
